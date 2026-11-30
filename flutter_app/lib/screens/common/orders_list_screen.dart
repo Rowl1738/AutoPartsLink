@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/order.dart';
+import '../../models/payment.dart';
 import '../../providers/order_provider.dart';
 import '../../widgets/status_chip.dart';
 import 'order_detail_screen.dart';
@@ -92,6 +93,11 @@ class _OrderCard extends StatelessWidget {
                   children: [
                     Text(DateFormat.yMMMd().format(order.createdAt), style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
                     const Spacer(),
+                    if (order.payment != null) ...[
+                      Text(paymentStatusLabel(order.payment!.status, order.payment!.method),
+                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                      const SizedBox(width: 8),
+                    ],
                     Text("K${order.total.toStringAsFixed(2)}", style: const TextStyle(fontWeight: FontWeight.w700)),
                   ],
                 ),

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/platform_stats.dart';
+import '../../providers/price_provider.dart';
 import '../../providers/reports_provider.dart';
 import '../../widgets/charts/column_chart.dart';
 import '../../widgets/charts/meter_list.dart';
@@ -37,6 +38,23 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   _Metric _metric = _Metric.requests;
   bool _showTable = false;
+  bool _backfilling = false;
+
+  Future<void> _backfillPrices() async {
+    setState(() => _backfilling = true);
+    final provider = context.read<PriceProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final added = await provider.backfill();
+    if (!mounted) return;
+    setState(() => _backfilling = false);
+    messenger.showSnackBar(SnackBar(
+      content: Text(added == null
+          ? provider.error ?? "Couldn't update the price history."
+          : added == 0
+              ? "The price history is already up to date."
+              : "Added $added price${added == 1 ? '' : 's'} from past orders."),
+    ));
+  }
 
   @override
   void initState() {
@@ -158,11 +176,50 @@ class _ReportsScreenState extends State<ReportsScreen> {
               : MeterList(items: s.requestsByStatus, format: _countOf, shareOf: s.totalRequests.toDouble()),
         ),
         const SizedBox(height: 20),
+        const SectionLabel("Payments"),
+        _card(
+          s.paymentsByMethod.every((p) => p.value == 0)
+              ? _empty("No payments recorded yet.")
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("${_money(s.collected)} collected · ${_money(s.cashOutstanding)} cash outstanding",
+                        style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary)),
+                    const SizedBox(height: 8),
+                    MeterList(
+                      items: s.paymentsByMethod,
+                      format: _countOf,
+                      shareOf: s.paymentsByMethod.fold<double>(0, (a, p) => a + p.value),
+                    ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 20),
         const SectionLabel("Top suppliers by order value"),
         _card(
           s.topSuppliers.isEmpty
               ? _empty("No supplier sales yet.")
               : MeterList(items: s.topSuppliers, format: _money, color: AppColors.secondary),
+        ),
+        const SizedBox(height: 20),
+        const SectionLabel("Fair-price history"),
+        _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "New orders add their prices automatically, without names. Use this to include any orders that were missed, "
+                "such as those placed before price comparisons existed.",
+                style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _backfilling ? null : _backfillPrices,
+                icon: const Icon(Icons.history),
+                label: Text(_backfilling ? "Adding prices…" : "Add prices from past orders"),
+              ),
+            ],
+          ),
         ),
       ],
     );

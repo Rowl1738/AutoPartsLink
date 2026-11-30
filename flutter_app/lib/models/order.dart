@@ -1,4 +1,5 @@
 import '../core/utils/firestore_parsing.dart';
+import 'payment.dart';
 
 enum OrderStatus { orderPlaced, orderAccepted, processing, readyForCollection, outForDelivery, completed, cancelled }
 enum FulfilmentMethod { delivery, collection }
@@ -127,6 +128,9 @@ class Order {
   final String deliveryAddress;
   final List<OrderItem> items;
   final List<OrderStatusHistoryEntry> statusHistory;
+
+  /// Null on orders placed before payments were added.
+  final Payment? payment;
   final DateTime createdAt;
 
   Order({
@@ -142,6 +146,7 @@ class Order {
     this.deliveryAddress = "",
     this.items = const [],
     this.statusHistory = const [],
+    this.payment,
     required this.createdAt,
   });
 
@@ -168,6 +173,7 @@ class Order {
             .toList()
             .reversed
             .toList(),
+        payment: data["payment"] is Map ? Payment.fromMap(Map<String, dynamic>.from(data["payment"])) : null,
         createdAt: toDateTime(data["createdAt"]),
       );
 }

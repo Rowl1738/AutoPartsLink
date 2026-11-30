@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Firestore/Auth need network access in release builds too (Flutter only adds this to debug/profile). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- "Near me" for customers and placing a supplier's shop on the map. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <application
         android:label="AutoPartsLink"
         android:name="${applicationName}"

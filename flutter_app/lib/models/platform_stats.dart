@@ -1,4 +1,5 @@
 import 'order.dart';
+import 'payment.dart';
 import 'procurement_request.dart';
 import 'quotation.dart';
 import 'user.dart';
@@ -43,6 +44,15 @@ class PlatformStats {
   final List<LabeledValue> requestsByStatus;
   final List<LabeledValue> topSuppliers;
 
+  /// Orders per payment method (orders placed before payments are left out).
+  final List<LabeledValue> paymentsByMethod;
+
+  /// Money actually received: PAID payments (refunds and unpaid cash excluded).
+  final double collected;
+
+  /// Cash on delivery still to be collected on live orders.
+  final double cashOutstanding;
+
   const PlatformStats({
     required this.customers,
     required this.suppliers,
@@ -61,6 +71,9 @@ class PlatformStats {
     required this.ordersByStatus,
     required this.requestsByStatus,
     required this.topSuppliers,
+    this.paymentsByMethod = const [],
+    this.collected = 0,
+    this.cashOutstanding = 0,
   });
 
   /// Share of quotations that became orders, 0–1 (0 when there are none).
@@ -124,6 +137,8 @@ class PlatformStats {
     final topSuppliers = bySupplier.entries.map((e) => LabeledValue(e.key, e.value)).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
 
+    final payments = orders.map((o) => o.payment).whereType<Payment>().toList();
+
     return PlatformStats(
       customers: users.where((u) => u.role == UserRole.customer).length,
       suppliers: suppliers.length,
@@ -147,6 +162,13 @@ class PlatformStats {
       ordersByStatus: ordersByStatus,
       requestsByStatus: requestsByStatus,
       topSuppliers: topSuppliers.take(topSupplierCount).toList(),
+      paymentsByMethod: PaymentMethod.values
+          .map((m) => LabeledValue(paymentMethodLabel(m), payments.where((p) => p.method == m).length.toDouble()))
+          .toList(),
+      collected: payments.where((p) => p.status == PaymentStatus.paid).fold(0.0, (sum, p) => sum + p.amount),
+      cashOutstanding: orders
+          .where((o) => o.status != OrderStatus.cancelled && o.payment?.status == PaymentStatus.pending)
+          .fold(0.0, (sum, o) => sum + o.payment!.amount),
     );
   }
 }

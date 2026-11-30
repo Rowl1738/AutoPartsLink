@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:intl/intl.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/rating.dart';
 import '../../models/supplier_listing.dart';
 import '../../repositories/supplier_repository.dart';
+import '../../widgets/app_map.dart';
 import '../../widgets/rating_stars.dart';
 
 class SupplierDetailScreen extends StatefulWidget {
@@ -105,6 +107,32 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
             ),
           ),
         ),
+        if (supplier.location != null) ...[
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(
+              height: 200,
+              child: AppMap(
+                options: MapOptions(
+                  initialCenter: supplier.location!,
+                  initialZoom: 15,
+                  minZoom: 3,
+                  maxZoom: 18,
+                  // No drag or scroll-wheel: it would trap the page's scrolling.
+                  interactionOptions: const InteractionOptions(flags: InteractiveFlag.pinchZoom | InteractiveFlag.doubleTapZoom),
+                ),
+                layers: [
+                  MarkerLayer(
+                    markers: [
+                      Marker(point: supplier.location!, width: 44, height: 44, alignment: Alignment.topCenter, child: const MapPin(size: 44)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 24),
         Text("Ratings & Reviews (${_ratings.length})", style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
         const SizedBox(height: 10),

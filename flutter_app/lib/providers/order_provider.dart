@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 import '../core/utils/app_error.dart';
 import '../models/order.dart';
+import '../models/rating.dart';
 import '../repositories/order_repository.dart';
+import '../services/payment_service.dart';
 
 class OrderProvider extends ChangeNotifier {
   final _repository = OrderRepository();
@@ -35,13 +37,20 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
-  Future<Order?> acceptQuotation({required String quotationId, required String fulfilmentMethod, String deliveryAddress = ""}) async {
+  Future<Order?> checkout({
+    required String quotationId,
+    required double amount,
+    required String fulfilmentMethod,
+    String deliveryAddress = "",
+    required PaymentDetails payment,
+  }) async {
     _loading = true;
     _error = null;
     notifyListeners();
     try {
-      final order = await _repository.acceptQuotation(
-        quotationId: quotationId, fulfilmentMethod: fulfilmentMethod, deliveryAddress: deliveryAddress,
+      final order = await _repository.checkout(
+        quotationId: quotationId, amount: amount, fulfilmentMethod: fulfilmentMethod,
+        deliveryAddress: deliveryAddress, payment: payment,
       );
       _orders = [order, ..._orders];
       _loading = false;
@@ -64,6 +73,16 @@ class OrderProvider extends ChangeNotifier {
     } catch (e) {
       _error = friendlyErrorMessage(e, fallback: "Couldn't update the order status.");
       notifyListeners();
+      return null;
+    }
+  }
+
+  /// Null both when the order isn't rated and when the lookup fails; callers
+  /// still can't double-rate, because the rules reject a second rating.
+  Future<Rating?> ratingForOrder(String orderId) async {
+    try {
+      return await _repository.ratingForOrder(orderId);
+    } catch (_) {
       return null;
     }
   }

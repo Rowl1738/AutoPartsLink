@@ -7,9 +7,6 @@ flutter_app/build/
 flutter_app/.flutter-plugins
 flutter_app/.flutter-plugins-dependencies
 
-# Claude Code
-.claude/scheduled_tasks.lock
-
 # Word lock files
 ~$*
 

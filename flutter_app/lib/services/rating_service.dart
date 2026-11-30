@@ -31,6 +31,12 @@ class RatingService {
     }
   }
 
+  /// The rating left on [orderId], or null if it hasn't been rated yet.
+  Future<Rating?> ratingForOrder(String orderId) async {
+    final doc = await _ratings.doc(orderId).get();
+    return doc.exists ? Rating.fromMap(doc.id, doc.data()!) : null;
+  }
+
   Future<Rating> rateOrder({required String orderId, required int score, String? reviewTitle, String? reviewBody}) async {
     if (score < 1 || score > 5) throw const AppException("Score must be between 1 and 5.");
     final me = Session.user;

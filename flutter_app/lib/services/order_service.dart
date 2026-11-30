@@ -1,14 +1,18 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Order;
 import '../core/constants/firestore_collections.dart';
 import '../core/services/session.dart';
 import '../core/utils/app_error.dart';
 import '../core/utils/firestore_parsing.dart';
 import '../models/order.dart';
+import '../models/payment.dart';
 import '../models/user.dart';
 import 'notification_service.dart';
+import 'price_service.dart';
 
 class OrderService {
   final _db = FirebaseFirestore.instance;
+  final _priceService = PriceService();
 
   CollectionReference<Map<String, dynamic>> get _orders => _db.collection(FirestoreCollections.orders);
   CollectionReference<Map<String, dynamic>> get _quotations => _db.collection(FirestoreCollections.quotations);
@@ -39,6 +43,7 @@ class OrderService {
     required String quotationId,
     required String fulfilmentMethod,
     String deliveryAddress = "",
+    required Payment payment,
   }) async {
     final customer = Session.user;
     if (fulfilmentMethod == "DELIVERY" && deliveryAddress.trim().isEmpty) {
@@ -61,6 +66,11 @@ class OrderService {
     final requestRef = _requests.doc(requestId);
     final orderRef = _orders.doc(quotationId);
 
+    // Filled in by the transaction (which may retry), used after it commits.
+    var orderedItems = <dynamic>[];
+    var sampleIds = <String>[];
+    var make = "", model = "";
+
     await _db.runTransaction((tx) async {
       final quotation = (await tx.get(quotationRef)).data()!;
       if (quotation["status"] != "SUBMITTED") throw const AppException("This quotation is no longer available to accept.");
@@ -71,6 +81,19 @@ class OrderService {
         final data = (await tx.get(ref)).data();
         if (data != null && data["status"] == "SUBMITTED") rejected.add({"ref": ref, ...data});
       }
+
+      // The customer was charged for the total they saw; refuse if the
+      // quotation changed since (prices are snapshotted onto the order).
+      final total = (quotation["items"] as List).fold<double>(
+          0, (acc, i) => acc + toInt(i["quantity"]) * toDouble(i["unitPrice"]));
+      if ((total - payment.amount).abs() > 0.005) {
+        throw const AppException("This quotation's total has changed. Please review it and try again.");
+      }
+
+      orderedItems = quotation["items"] as List;
+      sampleIds = List.generate(orderedItems.length, (_) => _priceService.newSampleId());
+      make = request["vehicleMake"] ?? "";
+      model = request["vehicleModel"] ?? "";
 
       final orderRefCode = shortRef(orderRef.id);
       final now = Timestamp.now(); // serverTimestamp() isn't allowed inside arrays
@@ -85,6 +108,11 @@ class OrderService {
         "fulfilmentMethod": fulfilmentMethod,
         "deliveryAddress": deliveryAddress,
         "items": quotation["items"], // unit prices snapshotted from the quotation
+        "priceSampleIds": sampleIds, // lets the rules verify this order's price history entries
+        "payment": {
+          ...payment.toMap(),
+          if (payment.status == PaymentStatus.paid) "paidAt": now,
+        },
         "statusHistory": [
           {"fromStatus": "", "toStatus": "ORDER_PLACED", "changedById": customer.id, "changedByName": customer.username, "note": "", "changedAt": now},
         ],
@@ -99,7 +127,9 @@ class OrderService {
 
       tx.set(NotificationService.newRef(), NotificationService.payload(
         recipientId: quotation["supplierId"], event: NotificationEvent.newOrder,
-        message: "${customer.username} accepted your quotation — order #$orderRefCode placed.",
+        message: payment.status == PaymentStatus.paid
+            ? "${customer.username} accepted your quotation and paid via ${paymentMethodLabel(payment.method)} — order #$orderRefCode placed."
+            : "${customer.username} accepted your quotation — order #$orderRefCode placed (cash on delivery).",
       ));
       tx.set(NotificationService.newRef(), NotificationService.payload(
         recipientId: customer.id, event: NotificationEvent.orderPlaced,
@@ -113,6 +143,10 @@ class OrderService {
       }
     });
 
+    // Not awaited: price history mustn't delay or fail a placed order.
+    unawaited(_priceService.recordOrder(
+      orderId: orderRef.id, make: make, model: model, items: orderedItems, sampleIds: sampleIds,
+    ));
     return getOrder(orderRef.id);
   }
 
@@ -134,11 +168,17 @@ class OrderService {
       }
       if (status == oldStatus) throw const AppException("Order is already in that status.");
 
+      final now = Timestamp.now();
+      final paymentStatus = (order["payment"] as Map?)?["status"];
       tx.update(orderRef, {
         "status": status,
         "statusHistory": FieldValue.arrayUnion([
-          {"fromStatus": oldStatus, "toStatus": status, "changedById": user.id, "changedByName": user.username, "note": note, "changedAt": Timestamp.now()},
+          {"fromStatus": oldStatus, "toStatus": status, "changedById": user.id, "changedByName": user.username, "note": note, "changedAt": now},
         ]),
+        // Settle the payment: cash is collected on completion; a prepaid
+        // order that's cancelled is refunded (simulated).
+        if (status == "COMPLETED" && paymentStatus == "PENDING") ...{"payment.status": "PAID", "payment.paidAt": now},
+        if (status == "CANCELLED" && paymentStatus == "PAID") ...{"payment.status": "REFUNDED", "payment.refundedAt": now},
         "updatedAt": FieldValue.serverTimestamp(),
       });
 
@@ -151,7 +191,9 @@ class OrderService {
         event: status == "COMPLETED" ? NotificationEvent.orderCompleted : NotificationEvent.orderStatusChanged,
         message: status == "COMPLETED"
             ? "Order #$ref is complete."
-            : "Order #$ref is now ${orderStatusLabel(orderStatusFromString(status))}.",
+            : status == "CANCELLED" && paymentStatus == "PAID"
+                ? "Order #$ref was cancelled. Your payment has been refunded."
+                : "Order #$ref is now ${orderStatusLabel(orderStatusFromString(status))}.",
       ));
     });
 

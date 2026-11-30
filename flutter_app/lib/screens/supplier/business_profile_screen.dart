@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/geo.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/supplier_provider.dart';
+import 'pick_location_screen.dart';
 
 class BusinessProfileScreen extends StatefulWidget {
   const BusinessProfileScreen({super.key});
@@ -16,6 +20,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   final _operatingHours = TextEditingController();
   final _website = TextEditingController();
   final _registrationNumber = TextEditingController();
+  LatLng? _location;
   bool _prefilled = false;
 
   @override
@@ -27,6 +32,13 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     _website.dispose();
     _registrationNumber.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickLocation() async {
+    final picked = await Navigator.of(context).push<LatLng>(
+      MaterialPageRoute(builder: (_) => PickLocationScreen(initial: _location)),
+    );
+    if (picked != null && mounted) setState(() => _location = picked);
   }
 
   @override
@@ -42,6 +54,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       _operatingHours.text = profile.operatingHours;
       _website.text = profile.website;
       _registrationNumber.text = profile.businessRegistrationNumber;
+      _location = latLngOrNull(profile.latitude, profile.longitude);
     }
 
     final supplierProvider = context.watch<SupplierProvider>();
@@ -57,6 +70,27 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
           const SizedBox(height: 14),
           TextField(controller: _address, decoration: const InputDecoration(labelText: "Address", prefixIcon: Icon(Icons.location_on_outlined))),
           const SizedBox(height: 14),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.map_outlined, color: AppColors.primary),
+              title: Text(_location == null ? "Add your shop to the map" : "Shop location set"),
+              subtitle: Text(
+                _location == null
+                    ? "Customers can find you on the map once you add it"
+                    : "Tap to change it. Save Changes to apply",
+                style: const TextStyle(fontSize: 12.5),
+              ),
+              trailing: _location == null
+                  ? const Icon(Icons.chevron_right)
+                  : IconButton(
+                      tooltip: "Remove from map",
+                      icon: const Icon(Icons.close),
+                      onPressed: () => setState(() => _location = null),
+                    ),
+              onTap: _pickLocation,
+            ),
+          ),
+          const SizedBox(height: 14),
           TextField(controller: _operatingHours, decoration: const InputDecoration(labelText: "Operating hours (e.g. Mon-Fri 8am-5pm)", prefixIcon: Icon(Icons.access_time))),
           const SizedBox(height: 14),
           TextField(controller: _website, decoration: const InputDecoration(labelText: "Website (optional)", prefixIcon: Icon(Icons.language_outlined))),
@@ -69,6 +103,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                 "businessName": _businessName.text.trim(),
                 "description": _description.text.trim(),
                 "address": _address.text.trim(),
+                "latitude": _location?.latitude,
+                "longitude": _location?.longitude,
                 "operatingHours": _operatingHours.text.trim(),
                 "website": _website.text.trim(),
                 "businessRegistrationNumber": _registrationNumber.text.trim(),

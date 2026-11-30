@@ -21,4 +21,11 @@ class FirestoreCollections {
   static const String ratings = "ratings";
 
   static const String notifications = "notifications";
+
+  /// partPrices/{sampleId} — anonymous accepted prices (no identities).
+  static const String partPrices = "partPrices";
+
+  /// priceSampleSources/{sampleId} — the order behind each price; used by
+  /// firestore.rules for verification and readable by admins only.
+  static const String priceSampleSources = "priceSampleSources";
 }

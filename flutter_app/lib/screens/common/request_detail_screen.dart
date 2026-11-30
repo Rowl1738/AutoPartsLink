@@ -3,14 +3,17 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/order.dart';
+import '../../models/price_insight.dart';
 import '../../models/procurement_request.dart';
 import '../../models/quotation.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
-import '../../providers/order_provider.dart';
+import '../../providers/price_provider.dart';
 import '../../providers/procurement_provider.dart';
 import '../../providers/quotation_provider.dart';
+import '../../widgets/fair_price_label.dart';
 import '../../widgets/status_chip.dart';
+import '../customer/checkout_screen.dart';
 import '../supplier/submit_quotation_screen.dart';
 import 'order_detail_screen.dart';
 
@@ -25,7 +28,6 @@ class RequestDetailScreen extends StatefulWidget {
 class _RequestDetailScreenState extends State<RequestDetailScreen> {
   ProcurementRequest? _request;
   bool _loading = true;
-  bool _accepting = false;
 
   @override
   void initState() {
@@ -37,6 +39,8 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     setState(() => _loading = true);
     final procurementProvider = context.read<ProcurementProvider>();
     final quotationProvider = context.read<QuotationProvider>();
+    final priceProvider = context.read<PriceProvider>();
+    final isCustomer = context.read<AuthProvider>().user?.role == UserRole.customer;
     final request = await procurementProvider.getRequest(widget.requestId);
     if (!mounted) return;
     await quotationProvider.loadQuotations();
@@ -45,29 +49,17 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       _request = request;
       _loading = false;
     });
+    // Customers only (suppliers must not see each other's prices), and after
+    // the page shows: indicators appear when ready.
+    if (isCustomer && request != null) await priceProvider.loadFor(request);
   }
 
   Future<void> _acceptQuotation(Quotation quotation) async {
-    final result = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (_) => _AcceptQuotationDialog(quotation: quotation),
+    final order = await Navigator.of(context).push<Order>(
+      MaterialPageRoute(builder: (_) => CheckoutScreen(quotation: quotation)),
     );
-    if (result == null || !mounted) return;
-    setState(() => _accepting = true);
-    final orderProvider = context.read<OrderProvider>();
-    final order = await orderProvider.acceptQuotation(
-          quotationId: quotation.id,
-          fulfilmentMethod: result["method"]!,
-          deliveryAddress: result["address"] ?? "",
-        );
-    if (!mounted) return;
-    setState(() => _accepting = false);
-    if (order != null) {
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => OrderDetailScreen(orderId: order.id)));
-    } else {
-      final error = context.read<OrderProvider>().error;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error ?? "Couldn't accept this quotation.")));
-    }
+    if (order == null || !mounted) return;
+    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => OrderDetailScreen(orderId: order.id)));
   }
 
   @override
@@ -88,6 +80,8 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     final myQuotation = user?.role == UserRole.supplier
         ? quotations.where((q) => q.supplierId == user!.id).cast<Quotation?>().firstWhere((q) => true, orElse: () => null)
         : null;
+    final prices = context.watch<PriceProvider>();
+    final showPrices = user?.role == UserRole.customer;
     final canAcceptQuotations = request.status == RequestStatus.open || request.status == RequestStatus.quotationsReceived;
     final canSupplierQuote = user?.role == UserRole.supplier && myQuotation == null && canAcceptQuotations;
 
@@ -157,6 +151,14 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
           ],
         ),
         const SizedBox(height: 10),
+        if (showPrices && quotations.any((q) => q.status == QuotationStatus.submitted) && prices.lacksHistory(request))
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text(
+              "Price comparisons appear here once ${PriceInsight.minSamples} recent orders include the same part for this vehicle.",
+              style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+            ),
+          ),
         if (quotations.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 16),
@@ -166,8 +168,10 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
           ...quotations.map((q) => _QuotationCard(
                 quotation: q,
                 canAccept: user?.role == UserRole.customer && canAcceptQuotations && q.status == QuotationStatus.submitted,
-                accepting: _accepting,
                 onAccept: () => _acceptQuotation(q),
+                insightFor: showPrices && q.status == QuotationStatus.submitted
+                    ? (partName) => prices.insightFor(request, partName)
+                    : null,
               )),
       ],
     );
@@ -177,10 +181,12 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
 class _QuotationCard extends StatelessWidget {
   final Quotation quotation;
   final bool canAccept;
-  final bool accepting;
   final VoidCallback onAccept;
 
-  const _QuotationCard({required this.quotation, required this.canAccept, required this.accepting, required this.onAccept});
+  /// Null when this viewer shouldn't see price comparisons.
+  final PriceInsight? Function(String partName)? insightFor;
+
+  const _QuotationCard({required this.quotation, required this.canAccept, required this.onAccept, this.insightFor});
 
   @override
   Widget build(BuildContext context) {
@@ -198,15 +204,20 @@ class _QuotationCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            ...quotation.items.map((item) => Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text("${item.partName} x${item.quantity}", style: const TextStyle(fontSize: 13))),
-                      Text("K${item.subtotal.toStringAsFixed(2)}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                )),
+            for (final item in quotation.items) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Row(
+                  children: [
+                    Expanded(child: Text("${item.partName} x${item.quantity}", style: const TextStyle(fontSize: 13))),
+                    Text("K${item.subtotal.toStringAsFixed(2)}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+              if (item.isAvailable && item.unitPrice > 0)
+                if (insightFor?.call(item.partName) case final insight?)
+                  FairPriceLabel(insight: insight, unitPrice: item.unitPrice),
+            ],
             const Divider(height: 18),
             Row(
               children: [
@@ -226,78 +237,14 @@ class _QuotationCard extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: accepting ? null : onAccept,
-                  child: accepting
-                      ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Text("Accept this Quotation"),
+                  onPressed: onAccept,
+                  child: const Text("Accept & Checkout"),
                 ),
               ),
             ],
           ],
         ),
       ),
-    );
-  }
-}
-
-class _AcceptQuotationDialog extends StatefulWidget {
-  final Quotation quotation;
-  const _AcceptQuotationDialog({required this.quotation});
-
-  @override
-  State<_AcceptQuotationDialog> createState() => _AcceptQuotationDialogState();
-}
-
-class _AcceptQuotationDialogState extends State<_AcceptQuotationDialog> {
-  FulfilmentMethod _method = FulfilmentMethod.delivery;
-  final _address = TextEditingController();
-
-  @override
-  void dispose() {
-    _address.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text("Accept quotation?"),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text("Total: K${widget.quotation.totalAmount.toStringAsFixed(2)} from ${widget.quotation.supplierName}"),
-          const SizedBox(height: 16),
-          SegmentedButton<FulfilmentMethod>(
-            segments: const [
-              ButtonSegment(value: FulfilmentMethod.delivery, label: Text("Delivery")),
-              ButtonSegment(value: FulfilmentMethod.collection, label: Text("Collection")),
-            ],
-            selected: {_method},
-            onSelectionChanged: (s) => setState(() => _method = s.first),
-          ),
-          if (_method == FulfilmentMethod.delivery) ...[
-            const SizedBox(height: 12),
-            TextField(controller: _address, decoration: const InputDecoration(labelText: "Delivery address")),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text("Cancel")),
-        FilledButton(
-          onPressed: () {
-            if (_method == FulfilmentMethod.delivery && _address.text.trim().isEmpty) {
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Delivery address is required.")));
-              return;
-            }
-            Navigator.pop(context, {
-              "method": _method == FulfilmentMethod.delivery ? "DELIVERY" : "COLLECTION",
-              "address": _address.text.trim(),
-            });
-          },
-          child: const Text("Confirm"),
-        ),
-      ],
     );
   }
 }

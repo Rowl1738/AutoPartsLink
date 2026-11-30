@@ -3,6 +3,8 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/order.dart';
+import '../../models/payment.dart';
+import '../../models/rating.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/order_provider.dart';
@@ -19,6 +21,7 @@ class OrderDetailScreen extends StatefulWidget {
 
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   Order? _order;
+  Rating? _rating;
   bool _loading = true;
   bool _updating = false;
 
@@ -30,10 +33,13 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final order = await context.read<OrderProvider>().getOrder(widget.orderId);
+    final provider = context.read<OrderProvider>();
+    final order = await provider.getOrder(widget.orderId);
+    final rating = order?.status == OrderStatus.completed ? await provider.ratingForOrder(widget.orderId) : null;
     if (!mounted) return;
     setState(() {
       _order = order;
+      _rating = rating;
       _loading = false;
     });
   }
@@ -57,7 +63,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text("Cancel this order?"),
-        content: const Text("This can't be undone."),
+        content: Text(_order?.payment?.status == PaymentStatus.paid
+            ? "This can't be undone. The customer's payment of K${_order!.payment!.amount.toStringAsFixed(2)} will be refunded."
+            : "This can't be undone."),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("No")),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text("Yes, cancel")),
@@ -132,6 +140,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             ],
           ),
         ),
+        if (order.payment != null) ...[
+          const SizedBox(height: 12),
+          _PaymentCard(payment: order.payment!),
+        ],
         const SizedBox(height: 20),
         const Text("Status timeline", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
         const SizedBox(height: 10),
@@ -142,16 +154,27 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             onPressed: _updating ? null : () => _advanceStatus(nextStatus),
             child: _updating
                 ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : Text("Mark as ${orderStatusLabel(nextStatus)}"),
+                : Text(nextStatus == OrderStatus.completed && order.payment?.status == PaymentStatus.pending
+                    ? "Mark as Completed & Cash Received"
+                    : "Mark as ${orderStatusLabel(nextStatus)}"),
           ),
           if (order.status != OrderStatus.completed) ...[
             const SizedBox(height: 8),
             OutlinedButton(onPressed: _updating ? null : _cancelOrder, child: const Text("Cancel Order")),
           ],
         ],
-        if (isCustomer && order.status == OrderStatus.completed) ...[
+        if (_rating != null && (isCustomer || isSupplier || user?.role == UserRole.admin)) ...[
           const SizedBox(height: 20),
-          ElevatedButton.icon(onPressed: _rate, icon: const Icon(Icons.star_outline), label: const Text("Rate this Order")),
+          _RatingCard(rating: _rating!, mine: isCustomer),
+        ],
+        if (isCustomer && order.status == OrderStatus.completed) ...[
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            // One rating per order: once given, the button is disabled.
+            onPressed: _rating == null ? _rate : null,
+            icon: Icon(_rating == null ? Icons.star_outline : Icons.check),
+            label: Text(_rating == null ? "Rate this Order" : "Already Rated"),
+          ),
         ],
       ],
     );
@@ -162,6 +185,110 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     if (index == -1 || index == orderStatusFlow.length - 1) return null;
     return orderStatusFlow[index + 1];
   }
+}
+
+class _RatingCard extends StatelessWidget {
+  final Rating rating;
+  final bool mine;
+  const _RatingCard({required this.rating, required this.mine});
+
+  @override
+  Widget build(BuildContext context) {
+    final review = rating.review;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(mine ? "Your rating" : "${rating.customerName}'s rating",
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                ),
+                RatingStars(rating: rating.score.toDouble(), size: 18),
+              ],
+            ),
+            if (review != null && review.title.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(review.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+            if (review != null && review.body.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(review.body, style: const TextStyle(fontSize: 13)),
+            ],
+            const SizedBox(height: 6),
+            Text("Rated ${DateFormat.yMMMd().format(rating.createdAt)}",
+                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaymentCard extends StatelessWidget {
+  final Payment payment;
+  const _PaymentCard({required this.payment});
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, icon) = switch (payment.status) {
+      PaymentStatus.paid => (AppColors.success, Icons.check_circle_outline),
+      PaymentStatus.pending => (AppColors.warning, Icons.schedule),
+      PaymentStatus.refunded => (AppColors.textSecondary, Icons.undo),
+    };
+    final when = switch (payment.status) {
+      PaymentStatus.paid when payment.paidAt != null => "Paid ${DateFormat.yMMMd().add_jm().format(payment.paidAt!)}",
+      PaymentStatus.refunded when payment.refundedAt != null => "Refunded ${DateFormat.yMMMd().add_jm().format(payment.refundedAt!)}",
+      PaymentStatus.pending => "Collected in cash when the order is completed",
+      _ => null,
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.payments_outlined, size: 20, color: AppColors.primary),
+                const SizedBox(width: 8),
+                const Expanded(child: Text("Payment", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+                Icon(icon, size: 16, color: color),
+                const SizedBox(width: 4),
+                StatusChip(label: paymentStatusLabel(payment.status, payment.method), color: color),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _row("Method", paymentMethodLabel(payment.method)),
+            if (payment.account.isNotEmpty) _row("Account", payment.account),
+            _row("Amount", "K${payment.amount.toStringAsFixed(2)}"),
+            if (payment.reference.isNotEmpty) _row("Reference", payment.reference, selectable: true),
+            if (when != null) ...[
+              const SizedBox(height: 4),
+              Text(when, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(String label, String value, {bool selectable = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            SizedBox(width: 84, child: Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textSecondary))),
+            Expanded(
+              child: selectable
+                  ? SelectableText(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))
+                  : Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
+      );
 }
 
 class _TimelineTile extends StatelessWidget {

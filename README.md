@@ -33,9 +33,11 @@ protection.
 | `suppliers` | Auth UID | public business profile / directory entry | any signed-in user |
 | `procurementRequests` | auto | vehicle, parts needed (`items[]`), urgency, status | owner customer, suppliers, admins |
 | `quotations` | `{requestId}_{supplierUid}` | priced lines (`items[]`), fulfilment days, status | that supplier, the request's customer, admins |
-| `orders` | same as quotation ID | items (price snapshot), fulfilment, `statusHistory[]` | its customer & supplier, admins |
+| `orders` | same as quotation ID | items (price snapshot), fulfilment, `payment`, `statusHistory[]` | its customer & supplier, admins |
 | `ratings` | same as order ID | score 1–5 + optional review | any signed-in user |
 | `notifications` | auto | recipientId, event, message, isRead | the recipient |
+| `partPrices` | random | anonymous accepted price: part + vehicle key, unit price, date | customers, admins |
+| `priceSampleSources` | same as price ID | the order line behind each price, used by the rules to verify it | admins |
 
 The deterministic IDs are how the rules enforce "one quotation per supplier per
 request", "one order per quotation" and "one rating per order".
@@ -43,9 +45,12 @@ request", "one order per quotation" and "one rating per order".
 ### Workflow
 1. **Customer** creates a procurement request → all approved suppliers get a notification.
 2. **Supplier** (once approved by an admin) submits a quotation → customer is notified.
-3. **Customer** accepts one quotation → an order is created, the other quotations are
-   rejected, and the request moves to `ORDER_CREATED` (all in one Firestore transaction).
+3. **Customer** accepts one quotation at checkout, choosing delivery or collection and a
+   payment method (Airtel Money, TNM Mpamba, card, or cash on delivery). After payment an
+   order is created, the other quotations are rejected, and the request moves to
+   `ORDER_CREATED` (all in one Firestore transaction).
 4. **Supplier** moves the order through its statuses → customer is notified at each step.
+   Completing a cash-on-delivery order marks it paid; cancelling a prepaid order refunds it.
 5. **Customer** rates the supplier once the order is `COMPLETED`.
 
 ## Setup
@@ -109,3 +114,14 @@ flutter_app/
   Firebase Auth account itself needs the Admin SDK (e.g. a Cloud Function).
 - Supplier search and the rating averages run client-side / via aggregate queries,
   which is fine at this project's scale.
+- **Payments are simulated** (`lib/services/payment_service.dart`): details are validated
+  and a transaction reference is issued, but no money moves and no card or PIN data is
+  stored (only a masked account, e.g. `•••• 4242`). Test cases: card `4000 0000 0000 0002`
+  is declined; a mobile number ending `0000` fails with insufficient funds. Going live means
+  replacing that class with a gateway integration behind a Cloud Function (Blaze plan), so
+  the secret key stays server-side and a webhook, not the client, records the payment.
+- **Fair-price indicator** (`lib/models/price_insight.dart`): customers see whether each quoted
+  unit price is fair, above or below what was accepted for the same part on the same vehicle
+  make and model in the last 180 days (at least 3 orders needed). The usual range is the middle
+  half of those prices, and at least 10% either side of the median. Prices are stored without
+  identities and suppliers can't read them. Admins can add earlier orders from Reports.
