@@ -1,11 +1,11 @@
 {
-    "name": "rolebased_app",
-    "short_name": "rolebased_app",
+    "name": "AutoPartsLink",
+    "short_name": "AutoPartsLink",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#14508A",
+    "theme_color": "#14508A",
+    "description": "AutoPartsLink: automotive spare-parts procurement, made simple.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
