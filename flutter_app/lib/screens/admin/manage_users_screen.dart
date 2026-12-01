@@ -5,7 +5,7 @@ import '../../models/user.dart';
 import '../../providers/admin_provider.dart';
 
 class ManageUsersScreen extends StatefulWidget {
-  /// Which tab to open on — "CUSTOMER" or "SUPPLIER".
+  /// Which tab to open on "CUSTOMER" or "SUPPLIER".
   final String initialRole;
   const ManageUsersScreen({super.key, this.initialRole = "CUSTOMER"});
 
